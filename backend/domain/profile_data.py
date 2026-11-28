@@ -17,3 +17,15 @@ def assemble(conn, room, revision):
     if not spots:
         raise DomainError(409, "No seat zone has a spot measurement on the active layout")
     return references, spots, records[-1]["id"]
+
+
+def assemble_spots(conn, room, revision):
+    """Latest spot readings for on-duty-model profiles; no training fallback needed."""
+    records = conn.execute(
+        """SELECT id, zone, kind, hz100, hz500, hz1000, hz5000, noise
+           FROM loop_readings WHERE room_code=%s AND revision=%s ORDER BY id""", (room, revision)
+    ).fetchall()
+    spots = {row["zone"]: row for row in records if row["kind"] == "spot"}
+    if not spots:
+        raise DomainError(409, "No seat zone has a spot measurement on the active layout")
+    return spots, records[-1]["id"]

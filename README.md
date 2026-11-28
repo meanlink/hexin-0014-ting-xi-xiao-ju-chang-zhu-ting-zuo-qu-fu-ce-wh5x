@@ -34,4 +34,21 @@ docker compose exec backend python -m scripts.seed_demo
 - 角色取值由 `001_core.sql` 和路由权限依赖定义，读数类型见 `011_loop_readings.sql` 和 `reading_input.py`。画像判定见 `coverage.py`。
 - 阈值是小剧场演示设定。实际场地需使用独立实测值和校验口径评估。
 
+## 模型批次、上岗与盲测
+
+换批扫频训练出的声学模型先经正常扫频盲测，再决定是否接班。规则落在 `domain/model_governance.py`、`domain/acoustic.py` 和迁移 `013_acoustic_models.sql`：
+
+1. **首个模型先上岗**：每个布置（场间 × 版次）第一个训练成功的模型自动写入 `model_duty`；后续模型只入库，不自动替换当班模型。
+2. **样本单用途登记**：`sweep_usage` 是全局登记表，一条正常扫频只能用于一次训练或一次盲测，主键约束兜底，训练与盲测同时提交也不能两头占；非参考扫频和跨布置样本直接拒绝。
+3. **盲测期间不断画像**：`POST /auditoriums/{room}/profiles` 在有当班模型时加载其工件计算座区画像（报告 `method=on_duty_acoustic_model`），没有模型时回退到原有即时拟合路径。
+4. **接班判定**：候选在同一批盲测样本上误报更少才 `promoted`，同分或更多则 `retained` 留原模型；写当班记录与结论在同一事务，任何失败都保留旧版。
+5. **结论前换班重比**：出结论时重新读取当前当班模型作为对照；若盲测样本已进入候选训练集、或布置版次已变，结论置 `returned`、不计算误报并释放样本锁。
+6. **结论留痕**：`blind_test_outcomes` 记录对照模型、候选模型及各自误报数和决定；保留（retained/returned）的盲测样本释放后可重新登记，接班（promoted）的样本继续锁定。
+
+训练和盲测结论通过后台任务执行（`model_training`、`blind_test_decision`），可在 `GET /jobs/{id}` 查结果。接口权限与其他写操作一致：admin/operator 可写，viewer 只读。
+
+- `POST /auditoriums/{room}/sweep-batches` 建训练批次，`GET .../sweep-batches` 与 `.../sweep-batches/{id}` 查询。
+- `POST /auditoriums/{room}/models/train` 提交训练任务，`GET .../models`、`.../models/{id}`、`.../models/duty` 查询模型与当班状态。
+- `POST /auditoriums/{room}/blind-tests` 用独立正常扫频登记盲测，`GET .../blind-tests`、`.../blind-tests/{id}` 查询；`POST .../blind-tests/{id}/decision` 提交结论任务。
+
 采用仓库内 [MIT 许可证](LICENSE)。
